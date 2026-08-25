@@ -2,7 +2,7 @@
  * Browser half of the voice-input plugin: registers the mic control into the
  * composer tool row (`conversation.input.left`). Recognition runs entirely in
  * the browser via the Web Speech API; no host round-trip.
- * @module @deepseek-ai/dsh-client-ui-voice-input/src/client
+ * @module @zhangbo-cn/dsh-client-ui-voice-input/src/client
  */
 
 import type { ClientContext, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
@@ -25,6 +25,13 @@ export interface Config {
   language?: string
   /** Surface live (interim) transcript while speaking. Default true. */
   interimResults?: boolean
+  /**
+   * In tap-monitor mode, auto-submit the accumulated transcript once this many
+   * milliseconds pass without new committed speech ("tap, speak, walk away").
+   * Default 0 (disabled): monitoring keeps listening until the mic is tapped
+   * again.
+   */
+  autoSendOnSilenceMs?: number
 }
 
 /** The face injected into the mic component (fully resolved). */
@@ -35,6 +42,7 @@ export function resolveMicConfig(config: Config = {}): MicButtonInjected {
   return {
     language: config.language ?? 'zh-CN',
     interimResults: config.interimResults ?? true,
+    autoSendOnSilenceMs: config.autoSendOnSilenceMs ?? 0,
   }
 }
 

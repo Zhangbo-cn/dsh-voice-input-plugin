@@ -23,3 +23,20 @@ jobs:
         run: npm pack --dry-run
       - name: Whitespace check
         run: git diff --check
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # The plugin's peerDependencies reference @deepseek-ai/dsh packages built
+      # from the Harness monorepo (some are not published), so install with
+      # --legacy-peer-deps. The `test` script runs the self-contained suites;
+      # apply.client.spec.ts binds real Harness services and runs in-monorepo.
+      - name: Install test dependencies
+        run: npm ci --legacy-peer-deps
+      - name: Run the standalone test suites
+        run: npm test

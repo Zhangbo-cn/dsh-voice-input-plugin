@@ -2,7 +2,7 @@
  * Browser Web Speech recognition plumbing for the mic control. The browser
  * `SpeechRecognition`/`webkitSpeechRecognition` API is wrapped behind a
  * structural type so recognition flow is unit-testable in jsdom with a fake.
- * @module @deepseek-ai/dsh-client-ui-voice-input/src/client/speech
+ * @module @zhangbo-cn/dsh-client-ui-voice-input/src/client/speech
  */
 
 /** One recognition result entry (the minimal fields the mic control reads). */
@@ -91,15 +91,23 @@ export class TranscriptAccumulator {
  * Fold one recognition result event into the accumulator.
  * @param acc - the accumulator to fold into.
  * @param event - the result event (results before `resultIndex` are unchanged).
+ * @returns whether this event committed at least one new final segment — the
+ *   caller cancels a pending auto-send-on-silence when the user keeps talking.
  */
-export function applyResults(acc: TranscriptAccumulator, event: { readonly resultIndex: number; readonly results: readonly VoiceRecognitionResult[] }): void {
+export function applyResults(acc: TranscriptAccumulator, event: { readonly resultIndex: number; readonly results: readonly VoiceRecognitionResult[] }): boolean {
+  let committed = false
   for (let i = event.resultIndex; i < event.results.length; i++) {
     const result = event.results[i]
     if (result === undefined) continue
     const text = result[0]?.transcript ?? ''
-    if (result.isFinal) acc.appendFinal(text)
-    else acc.setInterim(text)
+    if (result.isFinal) {
+      acc.appendFinal(text)
+      committed = true
+    } else {
+      acc.setInterim(text)
+    }
   }
+  return committed
 }
 
 /** The text-to-speech surface used by voice-chat mode. */

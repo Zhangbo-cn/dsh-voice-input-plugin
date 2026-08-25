@@ -8,7 +8,7 @@
  *   is read aloud).
  * Recognition starts on pointer-down (a user gesture, required by the Web
  * Speech API); tap vs hold is decided on release.
- * @module @deepseek-ai/dsh-client-ui-voice-input/src/client/MicButton
+ * @module @zhangbo-cn/dsh-client-ui-voice-input/src/client/MicButton
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -73,7 +73,7 @@ export function commonPrefixLength(left: string, right: string): number {
  * conversation standard kit; `language`/`interimResults` come from the
  * plugin's injected config face.
  */
-export function MicButton({ useInput, useSession, inputActions, t, language, interimResults }: MicButtonProps) {
+export function MicButton({ useInput, useSession, inputActions, t, language, interimResults, autoSendOnSilenceMs }: MicButtonProps) {
   const draft = useInput((state) => state.draft)
   const chatNodes = useSession((state) => state.chat.legacy.nodes)
   const chatNodesRef = useRef(chatNodes)
@@ -95,9 +95,12 @@ export function MicButton({ useInput, useSession, inputActions, t, language, int
   const micUsedAtRef = useRef(0)
   const speakerRef = useRef<TtsSpeakerLike | null>(null)
   if (speakerRef.current === null) speakerRef.current = createReplySpeaker()
+  /** Pending auto-send-on-silence timer (armed after committed speech + silence). */
+  const silenceTimerRef = useRef<number | null>(null)
 
   /** Stop the live recognizer and suppress its handlers, leaving monitoring state intact. */
   const pauseRecognizer = (): void => {
+    cancelSilenceSend()
     const rec = recRef.current
     recRef.current = null
     if (rec !== null) {
@@ -259,6 +262,10 @@ export function MicButton({ useInput, useSession, inputActions, t, language, int
     }
   }, [chatNodes])
 
+  // Clear a pending silence auto-send on unmount so the timer cannot fire after
+  // the component is gone.
+  useEffect(() => cancelSilenceSend, [])
+
   /**
    * Start one recognition segment (continuous false — the reliable mode that
    * actually delivers interim results). On segment end, auto-restart while
@@ -272,14 +279,24 @@ export function MicButton({ useInput, useSession, inputActions, t, language, int
     rec.continuous = false
     rec.interimResults = interimResults
     rec.onresult = (event) => {
-      applyResults(acc, event)
+      // New committed speech cancels any pending silence auto-send (the user is
+      // still talking); the send re-arms on the next natural segment end.
+      if (applyResults(acc, event)) cancelSilenceSend()
       setByUsRef.current = true
       inputActions.setDraft([baseRef.current, acc.transcript].filter((part) => part.length > 0).join(' '))
     }
     rec.onend = () => {
       recRef.current = null
-      if (monitoringRef.current) startRecognizer() // keep monitoring across silences
-      else setMicState('idle')
+      if (!monitoringRef.current) {
+        setMicState('idle')
+        return
+      }
+      // Auto-send on silence: a segment ends here because the user went quiet —
+      // arm a timer so the message sends itself after the configured window.
+      // Exempt while holding (hold-to-talk sends on release) and while the
+      // reply is being read (recognition is paused then anyway).
+      if (autoSendOnSilenceMs > 0 && !holdingRef.current && acc.isFinal) armSilenceSend()
+      startRecognizer() // keep monitoring across silences
     }
     rec.onerror = (event) => {
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') setMicState('unsupported')
@@ -301,6 +318,7 @@ export function MicButton({ useInput, useSession, inputActions, t, language, int
 
   const stopMonitoring = (): void => {
     monitoringRef.current = false
+    cancelSilenceSend()
     const rec = recRef.current
     recRef.current = null
     rec?.stop()
@@ -322,9 +340,14 @@ export function MicButton({ useInput, useSession, inputActions, t, language, int
     startRecognizer()
   }
 
-  /** Hold released → submit the transcript as a message (voice chat). */
-  const submitChat = (): void => {
+  /**
+   * Submit the accumulated transcript as a message (shared by hold-to-talk and
+   * auto-send-on-silence). Stops monitoring and arms reply reading so only the
+   * assistant reply arriving after this submit is spoken.
+   */
+  const submitTranscript = (text: string): void => {
     monitoringRef.current = false
+    cancelSilenceSend()
     // Baseline: only speak the assistant reply that arrives AFTER this submit.
     // The bounded baseline covers the same-batch case; the user-node effect
     // re-arms on the admitted message for tap-monitoring sends.
@@ -332,12 +355,41 @@ export function MicButton({ useInput, useSession, inputActions, t, language, int
     const rec = recRef.current
     recRef.current = null
     rec?.stop()
-    const text = accRef.current.transcript
     setMicState('idle')
     if (text.length > 0) {
       inputActions.setDraft(text)
       inputActions.submit()
     }
+  }
+
+  /** Hold released → submit the transcript as a message (voice chat). */
+  const submitChat = (): void => {
+    submitTranscript(accRef.current.transcript)
+  }
+
+  /** Cancel a pending auto-send-on-silence timer. */
+  const cancelSilenceSend = (): void => {
+    if (silenceTimerRef.current !== null) {
+      clearTimeout(silenceTimerRef.current)
+      silenceTimerRef.current = null
+    }
+  }
+
+  /**
+   * Arm an auto-send-on-silence: if no new committed speech arrives within
+   * `autoSendOnSilenceMs`, submit the accumulated transcript. New speech
+   * (a committed final) cancels it via {@link cancelSilenceSend}; recognition
+   * keeps running meanwhile, so the user can still talk or tap to stop.
+   */
+  const armSilenceSend = (): void => {
+    cancelSilenceSend()
+    silenceTimerRef.current = window.setTimeout(() => {
+      silenceTimerRef.current = null
+      if (!monitoringRef.current) return
+      const text = accRef.current.transcript
+      if (text.trim().length === 0) return
+      submitTranscript(text)
+    }, autoSendOnSilenceMs)
   }
 
   const onPointerDown = (): void => {

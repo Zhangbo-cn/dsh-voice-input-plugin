@@ -3,7 +3,7 @@
  * does not read `**` / backticks / header hashes aloud.
  */
 import { describe, expect, it } from 'vitest'
-import { stripMarkdownForSpeech } from '../src/client/speech.ts'
+import { applyResults, stripMarkdownForSpeech, TranscriptAccumulator } from '../src/client/speech.ts'
 
 describe('stripMarkdownForSpeech', () => {
   it('strips bold and italic markers', () => {
@@ -40,5 +40,45 @@ describe('stripMarkdownForSpeech', () => {
   it('strips emoji and decorative symbols (Edge TTS otherwise renders them silently)', () => {
     expect(stripMarkdownForSpeech('信号满格～📡😄')).toBe('信号满格～')
     expect(stripMarkdownForSpeech('你好🚀再见')).toBe('你好再见')
+  })
+})
+
+describe('applyResults', () => {
+  it('commits final segments and reports true when one was committed', () => {
+    const acc = new TranscriptAccumulator()
+    const committed = applyResults(acc, {
+      resultIndex: 0,
+      results: [
+        { isFinal: true, 0: { transcript: '你好' } },
+        { isFinal: false, 0: { transcript: '世界' } },
+      ],
+    })
+    expect(committed).toBe(true)
+    expect(acc.transcript).toBe('你好 世界')
+    expect(acc.isFinal).toBe(true)
+  })
+
+  it('reports false for interim-only results (nothing committed)', () => {
+    const acc = new TranscriptAccumulator()
+    const committed = applyResults(acc, {
+      resultIndex: 0,
+      results: [{ isFinal: false, 0: { transcript: '你好' } }],
+    })
+    expect(committed).toBe(false)
+    expect(acc.isFinal).toBe(false)
+  })
+
+  it('only folds results at and after resultIndex', () => {
+    const acc = new TranscriptAccumulator()
+    acc.appendFinal('先前')
+    const committed = applyResults(acc, {
+      resultIndex: 1,
+      results: [
+        { isFinal: true, 0: { transcript: '忽略' } },
+        { isFinal: true, 0: { transcript: '新句' } },
+      ],
+    })
+    expect(committed).toBe(true)
+    expect(acc.transcript).toBe('先前 新句')
   })
 })

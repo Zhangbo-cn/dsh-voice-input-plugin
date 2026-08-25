@@ -14,9 +14,9 @@ describe('ui-voice-input client apply', () => {
   })
 
   it('resolves config defaults', () => {
-    expect(resolveMicConfig({})).toEqual({ language: 'zh-CN', interimResults: true })
-    expect(resolveMicConfig({ language: 'en-US', interimResults: false })).toEqual({
-      language: 'en-US', interimResults: false,
+    expect(resolveMicConfig({})).toEqual({ language: 'zh-CN', interimResults: true, autoSendOnSilenceMs: 0 })
+    expect(resolveMicConfig({ language: 'en-US', interimResults: false, autoSendOnSilenceMs: 1500 })).toEqual({
+      language: 'en-US', interimResults: false, autoSendOnSilenceMs: 1500,
     })
   })
 
@@ -36,6 +36,6 @@ describe('ui-voice-input client apply', () => {
     const entry = entries[0]!
     expect(entry.component).toBe(MicButton)
     const injected = (entry.inject as unknown as (id: SessionId) => MicButtonInjected)(SID)
-    expect(injected).toEqual({ language: 'zh-CN', interimResults: true })
+    expect(injected).toEqual({ language: 'zh-CN', interimResults: true, autoSendOnSilenceMs: 0 })
   })
 })

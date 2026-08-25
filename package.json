@@ -40,7 +40,8 @@
   },
   "scripts": {
     "bundle": "tsdown",
-    "check": "node --check lib/index.js && node --check lib/invariant.js && node --check lib/client.js"
+    "check": "node --check lib/index.js && node --check lib/invariant.js && node --check lib/client.js",
+    "test": "vitest run tests/mic-button.client.spec.tsx tests/speech.client.spec.ts"
   },
   "files": [
     "lib/index.js",
@@ -50,6 +51,16 @@
     "cordis.patch.yml"
   ],
   "license": "MIT",
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.0",
+    "@testing-library/react": "^16.3.0",
+    "@types/react": "^18.3.12",
+    "jsdom": "^26.1.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
     "@deepseek-ai/dsh-client-locale": ">=0.0.1-rc.1",

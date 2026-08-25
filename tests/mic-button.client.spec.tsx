@@ -3,7 +3,7 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { zh } from '../src/client/locales.ts'
-import { MicButton, type MicButtonProps } from '../src/client/MicButton.tsx'
+import { commonPrefixLength, MicButton, splitStreamSegments, type MicButtonProps } from '../src/client/MicButton.tsx'
 
 /** A fake browser SpeechRecognition the component drives through `window.SpeechRecognition`. */
 class FakeRecognition {
@@ -41,7 +41,7 @@ afterEach(() => {
   delete (window as unknown as Record<string, unknown>).SpeechRecognition
 })
 
-function renderButton(): { setDraft: ReturnType<typeof vi.fn>; submit: ReturnType<typeof vi.fn> } {
+function renderButton(overrides: Partial<MicButtonProps> = {}): { setDraft: ReturnType<typeof vi.fn>; submit: ReturnType<typeof vi.fn> } {
   const setDraft = vi.fn()
   const submit = vi.fn()
   const props = {
@@ -52,6 +52,7 @@ function renderButton(): { setDraft: ReturnType<typeof vi.fn>; submit: ReturnTyp
     language: 'zh-CN',
     interimResults: true,
     t: (key: keyof typeof zh) => zh[key],
+    ...overrides,
   } as unknown as MicButtonProps
   render(<MicButton {...props} />)
   return { setDraft, submit }
@@ -415,5 +416,116 @@ describe('MicButton hold-to-chat', () => {
     fireEvent.pointerUp(button)
     expect(setDraft).not.toHaveBeenCalled()
     expect(submit).not.toHaveBeenCalled()
+  })
+})
+
+describe('splitStreamSegments', () => {
+  it('splits completed sentences and reports absolute end offsets', () => {
+    const parts = splitStreamSegments('这是第一句。这是第二句！没句号')
+    expect(parts.map((p) => p.segment)).toEqual(['这是第一句。', '这是第二句！'])
+    expect(parts).toHaveLength(2)
+    expect(parts[1]!.end).toBeGreaterThan(parts[0]!.end)
+  })
+
+  it('flushes delimiter-less runs past the streaming threshold so long sentences still stream', () => {
+    const run = '这是很长没有标点的文字'.repeat(3) // 33 chars, over the 30-char flush threshold
+    const parts = splitStreamSegments(run)
+    expect(parts).toHaveLength(1)
+    expect(parts[0]!.segment.length).toBeGreaterThanOrEqual(30)
+    expect(parts[0]!.segment).toBe(run)
+  })
+
+  it('drops whitespace-only fragments', () => {
+    expect(splitStreamSegments('   ')).toEqual([])
+  })
+})
+
+describe('commonPrefixLength', () => {
+  it('returns the shared prefix length', () => {
+    expect(commonPrefixLength('abcdef', 'abxdef')).toBe(2)
+    expect(commonPrefixLength('abc', 'abc')).toBe(3)
+    expect(commonPrefixLength('', 'abc')).toBe(0)
+    expect(commonPrefixLength('你好世界', '你好地球')).toBe(2)
+  })
+})
+
+describe('MicButton auto-send on silence', () => {
+  it('auto-sends the committed transcript after the silence window and stops monitoring', () => {
+    vi.useFakeTimers()
+    const { setDraft, submit } = renderButton({ autoSendOnSilenceMs: 1000 })
+    const button = screen.getByRole('button', { name: '语音输入' })
+    fireEvent.pointerDown(button)
+    fireEvent.pointerUp(button)
+    const rec = FakeRecognition.instances[0]!
+    rec.emitResult(0, [{ isFinal: true, 0: { transcript: '帮我查天气' } }])
+    // A silent segment ends → arms the auto-send timer and restarts listening.
+    rec.onend?.()
+    expect(FakeRecognition.instances).toHaveLength(2)
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(submit).toHaveBeenCalled()
+    expect(setDraft).toHaveBeenCalledWith('帮我查天气')
+    expect(button.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('cancels the pending auto-send when the user keeps talking', () => {
+    vi.useFakeTimers()
+    const { submit } = renderButton({ autoSendOnSilenceMs: 1000 })
+    const button = screen.getByRole('button', { name: '语音输入' })
+    fireEvent.pointerDown(button)
+    fireEvent.pointerUp(button)
+    const rec0 = FakeRecognition.instances[0]!
+    rec0.emitResult(0, [{ isFinal: true, 0: { transcript: '帮我查天气' } }])
+    rec0.onend?.() // arm + restart
+    // The user keeps talking: new committed speech cancels the pending send.
+    FakeRecognition.instances[1]!.emitResult(0, [{ isFinal: true, 0: { transcript: '和交通' } }])
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(submit).not.toHaveBeenCalled()
+    expect(button.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('does not auto-send when autoSendOnSilenceMs is not configured (default off)', () => {
+    vi.useFakeTimers()
+    const { submit } = renderButton()
+    const button = screen.getByRole('button', { name: '语音输入' })
+    fireEvent.pointerDown(button)
+    fireEvent.pointerUp(button)
+    const rec = FakeRecognition.instances[0]!
+    rec.emitResult(0, [{ isFinal: true, 0: { transcript: '帮我查天气' } }])
+    rec.onend?.() // keeps monitoring; no auto-send arm
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(submit).not.toHaveBeenCalled()
+    expect(button.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('does not auto-send while holding (hold-to-talk sends on release)', () => {
+    vi.useFakeTimers()
+    const { submit } = renderButton({ autoSendOnSilenceMs: 1000 })
+    const button = screen.getByRole('button', { name: '语音输入' })
+    fireEvent.pointerDown(button)
+    act(() => { vi.advanceTimersByTime(300) }) // crosses the hold threshold → holding
+    const rec = FakeRecognition.instances[0]!
+    rec.emitResult(0, [{ isFinal: true, 0: { transcript: '帮我查天气' } }])
+    rec.onend?.() // silence while holding → no auto-send arm
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(submit).not.toHaveBeenCalled()
+    fireEvent.pointerUp(button) // release → sends
+    expect(submit).toHaveBeenCalled()
+  })
+
+  it('cancels a pending auto-send when the user taps the mic to stop', () => {
+    vi.useFakeTimers()
+    const { submit } = renderButton({ autoSendOnSilenceMs: 1000 })
+    const button = screen.getByRole('button', { name: '语音输入' })
+    fireEvent.pointerDown(button)
+    fireEvent.pointerUp(button)
+    const rec = FakeRecognition.instances[0]!
+    rec.emitResult(0, [{ isFinal: true, 0: { transcript: '帮我查天气' } }])
+    rec.onend?.() // arm + restart
+    // Tap again to stop monitoring before the silence window elapses.
+    fireEvent.pointerDown(button)
+    fireEvent.pointerUp(button)
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(submit).not.toHaveBeenCalled()
+    expect(button.getAttribute('aria-pressed')).toBe('false')
   })
 })
