@@ -8,7 +8,6 @@ export const zh = {
   'mic.title': '语音输入（点击说话，说完自动停止；按住说话，松开发送）',
   'mic.title.listening': '正在聆听…（说完自动停止）',
   'mic.title.reading': '正在朗读回复…（点击麦克风停止）',
-  'mic.chat.title': '语音对话（按住说话，松开发送；回复自动朗读）',
   'mic.unsupported': '当前浏览器不支持语音输入',
 } satisfies Record<string, string>
 
@@ -21,6 +20,5 @@ export const en = {
   'mic.title': 'Voice input (click to speak; hold to talk, release to send)',
   'mic.title.listening': 'Listening… (auto-stops on silence)',
   'mic.title.reading': 'Reading the reply aloud… (tap the mic to stop)',
-  'mic.chat.title': 'Voice chat (hold to talk, release to send; reply read aloud)',
   'mic.unsupported': 'Voice input is not supported in this browser',
 } satisfies Record<VoiceKey, string>
